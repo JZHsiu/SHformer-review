@@ -1,5 +1,5 @@
 name: SHformer reviewer evaluation
-run-name: ${{ github.event_name == 'issues' && format('Evaluation request #{0}', github.event.issue.number) || 'Manual evaluation' }}
+run-name: Evaluation request ${{ github.event.issue.number || github.run_number }}
 on:
   issues:
     types: [opened]
