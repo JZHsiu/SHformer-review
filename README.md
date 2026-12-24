@@ -2,9 +2,15 @@
 
 This repository contains the evaluation script for *SHformer: A Physics-Informed Hierarchical Federated Framework for Secure Carbon Estimation in Industrial Cyber-Physical Systems*.
 
-## Run online
+## Run on GitHub
 
-Open the [online evaluation portal](https://shformer-online-evaluation.sagebass128.chatgpt.site/). Use the reviewer access code provided with the submission, select an experiment, and click **Run evaluation**. The portal displays the generated figures and summary metrics and offers a ZIP with PNG figures and CSV tables.
+[**Request Evaluation**](https://github.com/JZHsiu/SHformer-review/issues/new?title=Request%20evaluation&body=Run%20the%20full%20archived%20evaluation.) · [View Actions runs](https://github.com/JZHsiu/SHformer-review/actions/workflows/reviewer-evaluation.yml)
+
+1. Sign in to GitHub, open **Request Evaluation** and click **Create**. Keep the prefilled title unchanged. Your GitHub username and request will be public. Do not include personal details or confidential review comments.
+2. In **Actions**, open **Evaluation request** with the matching issue number.
+3. Read the summary tables and download **review-results** under **Artifacts** for the PNG figures and CSV tables.
+
+The workflow requests a full evaluation from a restricted service. The dataset remains private.
 
 ## Evaluation scope
 
