@@ -1,0 +1,123 @@
+name: SHformer reviewer evaluation
+run-name: ${{ github.event_name == 'issues' && format('Evaluation request #{0}', github.event.issue.number) || 'Manual evaluation' }}
+on:
+  issues:
+    types: [opened]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: shformer-review-evaluation
+  cancel-in-progress: false
+jobs:
+  reproduce:
+    if: github.event_name == 'workflow_dispatch' || github.event.issue.title == 'Request evaluation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Run the archived evaluation
+        env:
+          REVIEW_ACCESS_CODE: ${{ secrets.REVIEW_ACCESS_CODE }}
+        run: |
+          python - <<'PY'
+          import csv
+          import io
+          import json
+          import os
+          import time
+          import urllib.request
+          import urllib.error
+          import zipfile
+          from pathlib import Path
+
+          origin = 'https://shformer-online-evaluation.sagebass128.chatgpt.site'
+          code = os.environ['REVIEW_ACCESS_CODE']
+          if not code:
+              raise SystemExit('The evaluation service has not been configured.')
+
+          def request(path, payload):
+              req = urllib.request.Request(origin + path,
+                  data=json.dumps(payload).encode(), method='POST',
+                  headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + code,
+                           'User-Agent': 'SHformer-review-evaluation'})
+              try:
+                  with urllib.request.urlopen(req, timeout=45) as response:
+                      return response.status, response.read(15_000_001)
+              except urllib.error.HTTPError as exc:
+                  if exc.code == 429:
+                      return 429, b''
+                  raise SystemExit(f'Evaluation service returned HTTP {exc.code}.') from None
+              except urllib.error.URLError:
+                  raise SystemExit('Could not connect to the evaluation service.') from None
+
+          print('Requesting a fresh evaluation.', flush=True)
+          for attempt in range(15):
+              status, payload = request('/api/run', {'suite': 'all'})
+              if status == 202:
+                  break
+              if status != 429:
+                  raise SystemExit('The evaluation was not accepted.')
+              time.sleep(15)
+          else:
+              raise SystemExit('The evaluation runner is busy. Please request again later.')
+
+          ticket = json.loads(payload)['ticket']
+          for attempt in range(75):
+              status, payload = request('/api/results', {'ticket': ticket})
+              if status == 200:
+                  break
+              if status != 202:
+                  raise SystemExit('The evaluation did not finish successfully.')
+              if attempt % 6 == 0:
+                  print('Waiting for the private evaluation to finish.', flush=True)
+              time.sleep(5)
+          else:
+              raise SystemExit('The evaluation timed out.')
+
+          images = {'figures/Figure'+name+'.png' for name in
+                    ('8','9','10','11','12_C3','14_C3','S1','S2')}
+          tables = {'Table-'+name+'.csv' for name in ('II','III','IV','SIII','SIV')}
+          expected = images | tables | {'summary.json'}
+          result = Path('review-results')
+          result.mkdir()
+          with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+              entries = archive.infolist()
+              if len(entries) != len(expected) or {i.filename for i in entries} != expected:
+                  raise SystemExit('The returned archive does not match the reviewer output format.')
+              if sum(i.file_size for i in entries) > 15_000_000 or archive.testzip():
+                  raise SystemExit('The result archive is invalid.')
+              for image in images:
+                  if not archive.read(image).startswith(b'\x89PNG\r\n\x1a\n'):
+                      raise SystemExit('The result contains an invalid figure.')
+              meta = json.loads(archive.read('summary.json'))
+              if meta['suite'] != 'all' or len(meta['images']) != 8 or len(meta['tables']) != 5:
+                  raise SystemExit('The evaluation result is incomplete.')
+              summary = ['# SHformer evaluation', '', 'The archived simulation evaluation has completed.',
+                         'Metrics are recomputed from prediction traces using the recorded evaluation settings, including retrospective calibration where applicable.', '',
+                         'Download the figures and CSV tables from the **review-results** artifact.', '']
+              for table in meta['tables']:
+                  path = table['title'].replace(' ', '-') + '.csv'
+                  if path not in tables:
+                      raise SystemExit('Unexpected summary table.')
+                  rows = list(csv.reader(io.StringIO(archive.read(path).decode('utf-8-sig'))))
+                  if not rows or rows != [table['headers'], *table['rows']]:
+                      raise SystemExit('The summary table and CSV differ.')
+                  summary += ['## '+table['title'], '', '| '+' | '.join(rows[0])+' |',
+                              '| '+' | '.join('---' for _ in rows[0])+' |']
+                  summary += ['| '+' | '.join(row)+' |' for row in rows[1:]]
+                  summary.append('')
+              for item in sorted(expected):
+                  target = result / item
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(archive.read(item))
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as out:
+                  out.write('\n'.join(summary) + '\n')
+          print('Evaluation complete: 8 figures and 5 summary tables.', flush=True)
+          PY
+      - name: Publish reviewer results
+        uses: actions/upload-artifact@v6
+        with:
+          name: review-results
+          path: review-results/
+          if-no-files-found: error
+          retention-days: 14
